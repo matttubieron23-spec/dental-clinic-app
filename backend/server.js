@@ -3845,7 +3845,6 @@ app.post(
     }
 
     let client;
-    let client;
     try {
       client = await pool.connect();
       await client.query('BEGIN');
