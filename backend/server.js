@@ -3005,10 +3005,10 @@ app.get('/api/staff/patients/:id/dental-history', auth, wrap(async (req, res) =>
     `SELECT * FROM (
        SELECT
          al.id::text AS id,
-         al.action_type AS category,
-         al.description AS details,
+         al.action_type::text AS category,
+         al.description::text AS details,
          COALESCE(u.first_name || ' ' || u.last_name, 'Clinic Staff') AS recorded_by,
-         COALESCE(u.role, 'Staff') AS recorded_by_role,
+         COALESCE(u.role::text, 'Staff') AS recorded_by_role,
          al.created_at,
          to_char(al.created_at AT TIME ZONE 'Asia/Manila', 'Mon DD, YYYY') AS log_date,
          to_char(al.created_at AT TIME ZONE 'Asia/Manila', 'HH12:MI AM') AS log_time
@@ -3021,12 +3021,12 @@ app.get('/api/staff/patients/:id/dental-history', auth, wrap(async (req, res) =>
 
        SELECT
          tr.id::text AS id,
-         'Tooth Condition' AS category,
-         'Tooth ' || tr.tooth_number || ': ' || tr.condition ||
-           CASE WHEN array_length(tr.surfaces, 1) > 0 THEN ' (' || array_to_string(tr.surfaces, ', ') || ')' ELSE '' END ||
-           CASE WHEN tr.notes IS NOT NULL AND TRIM(tr.notes) <> '' THEN ' — ' || tr.notes ELSE '' END AS details,
+         'Tooth Condition'::text AS category,
+         ('Tooth ' || tr.tooth_number || ': ' || tr.condition ||
+           CASE WHEN COALESCE(array_length(tr.surfaces, 1), 0) > 0 THEN ' (' || array_to_string(tr.surfaces, ', ') || ')' ELSE '' END ||
+           CASE WHEN tr.notes IS NOT NULL AND TRIM(tr.notes) <> '' THEN ' — ' || tr.notes ELSE '' END)::text AS details,
          COALESCE(u.first_name || ' ' || u.last_name, 'Clinic Staff') AS recorded_by,
-         COALESCE(u.role, 'Staff') AS recorded_by_role,
+         COALESCE(u.role::text, 'Staff') AS recorded_by_role,
          tr.created_at,
          to_char(tr.created_at AT TIME ZONE 'Asia/Manila', 'Mon DD, YYYY') AS log_date,
          to_char(tr.created_at AT TIME ZONE 'Asia/Manila', 'HH12:MI AM') AS log_time
@@ -3038,13 +3038,13 @@ app.get('/api/staff/patients/:id/dental-history', auth, wrap(async (req, res) =>
 
        SELECT
          mh.id::text AS id,
-         'Medical History' AS category,
-         'Updated medical history' ||
+         'Medical History'::text AS category,
+         ('Updated medical history' ||
            CASE WHEN mh.allergies IS NOT NULL AND TRIM(mh.allergies) <> '' THEN ' · Allergies: ' || mh.allergies ELSE '' END ||
            CASE WHEN mh.medications IS NOT NULL AND TRIM(mh.medications) <> '' THEN ' · Meds: ' || mh.medications ELSE '' END ||
-           CASE WHEN mh.other_notes IS NOT NULL AND TRIM(mh.other_notes) <> '' THEN ' · Notes: ' || mh.other_notes ELSE '' END AS details,
+           CASE WHEN mh.other_notes IS NOT NULL AND TRIM(mh.other_notes) <> '' THEN ' · Notes: ' || mh.other_notes ELSE '' END)::text AS details,
          COALESCE(u.first_name || ' ' || u.last_name, 'Patient (Self-Reported)') AS recorded_by,
-         COALESCE(u.role, 'Patient') AS recorded_by_role,
+         COALESCE(u.role::text, 'Patient') AS recorded_by_role,
          mh.recorded_at AS created_at,
          to_char(mh.recorded_at AT TIME ZONE 'Asia/Manila', 'Mon DD, YYYY') AS log_date,
          to_char(mh.recorded_at AT TIME ZONE 'Asia/Manila', 'HH12:MI AM') AS log_time

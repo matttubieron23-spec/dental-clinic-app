@@ -140,16 +140,19 @@ export default function Patients() {
 
   const [dentalHistory, setDentalHistory] = useState([]);
   const [loadingDentalHistory, setLoadingDentalHistory] = useState(false);
+  const [dentalHistoryError, setDentalHistoryError] = useState('');
   const [historyFilter, setHistoryFilter] = useState('all');
 
   const loadDentalHistory = async (id = selectedPatientId) => {
     if (!id) return;
     setLoadingDentalHistory(true);
+    setDentalHistoryError('');
     try {
       const rows = await api(`/api/staff/patients/${id}/dental-history`);
       setDentalHistory(Array.isArray(rows) ? rows : []);
-    } catch {
+    } catch (err) {
       setDentalHistory([]);
+      setDentalHistoryError(err.message || 'Failed to load dental & treatment history.');
     } finally {
       setLoadingDentalHistory(false);
     }
@@ -191,6 +194,14 @@ export default function Patients() {
     }
   };
 
+  useEffect(() => {
+    if (selectedPatientId) {
+      loadPatientDetail(selectedPatientId);
+    } else {
+      setDetailData(null);
+    }
+  }, [selectedPatientId]);
+  
   useEffect(() => {
     if (selectedPatientId && detailTab === 'medical') {
       loadDentalHistory(selectedPatientId);
@@ -412,7 +423,6 @@ export default function Patients() {
       });
       setSuccess('Medical history updated.');
       setEditingMedical(false);
-      await loadPatientDetail(selectedPatientId);
       await Promise.all([
         loadPatientDetail(selectedPatientId),
         loadDentalHistory(selectedPatientId),
@@ -963,7 +973,14 @@ export default function Patients() {
                           </Button>
                         </div>
                       </div>
-
+                      {dentalHistoryError && (
+                        <div
+                          role="alert"
+                          className="rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs font-semibold text-red-700"
+                        >
+                          {dentalHistoryError}
+                        </div>
+                      )}
                       {loadingDentalHistory ? (
                         <p className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-8 text-center text-xs font-medium text-slate-500">
                           Loading dental &amp; treatment history...
