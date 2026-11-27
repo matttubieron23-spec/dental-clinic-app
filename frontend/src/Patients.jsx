@@ -138,6 +138,23 @@ export default function Patients() {
   const [savingMed, setSavingMed] = useState(false);
   const [reactivatingAccount, setReactivatingAccount] = useState(false);
 
+  const [dentalHistory, setDentalHistory] = useState([]);
+  const [loadingDentalHistory, setLoadingDentalHistory] = useState(false);
+  const [historyFilter, setHistoryFilter] = useState('all');
+
+  const loadDentalHistory = async (id = selectedPatientId) => {
+    if (!id) return;
+    setLoadingDentalHistory(true);
+    try {
+      const rows = await api(`/api/staff/patients/${id}/dental-history`);
+      setDentalHistory(Array.isArray(rows) ? rows : []);
+    } catch {
+      setDentalHistory([]);
+    } finally {
+      setLoadingDentalHistory(false);
+    }
+  };
+
   const loadPatients = async (q = searchQuery) => {
     setLoadingList(true);
     setError('');
@@ -175,12 +192,10 @@ export default function Patients() {
   };
 
   useEffect(() => {
-    if (selectedPatientId) {
-      loadPatientDetail(selectedPatientId);
-    } else {
-      setDetailData(null);
+    if (selectedPatientId && detailTab === 'medical') {
+      loadDentalHistory(selectedPatientId);
     }
-  }, [selectedPatientId]);
+  }, [selectedPatientId, detailTab]);
 
   const filteredPatients = useMemo(() => {
     return patients.filter((p) => {
@@ -398,6 +413,10 @@ export default function Patients() {
       setSuccess('Medical history updated.');
       setEditingMedical(false);
       await loadPatientDetail(selectedPatientId);
+      await Promise.all([
+        loadPatientDetail(selectedPatientId),
+        loadDentalHistory(selectedPatientId),
+      ]);
     } catch (err) {
       setError(err.message || 'Failed to save medical history.');
     } finally {
@@ -907,6 +926,123 @@ export default function Patients() {
                         </div>
                       </div>
                     )}
+                    {/* Dental & Treatment History Log */}
+                    <div className="space-y-4 border-t border-slate-200/80 pt-6">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <h3 className="text-base font-bold text-slate-900">
+                            Dental &amp; Treatment History
+                          </h3>
+                          <p className="text-xs font-medium text-slate-500">
+                            Chronological log of odontogram updates, completed procedures, and medical history changes.
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <select
+                            aria-label="Filter dental history"
+                            value={historyFilter}
+                            onChange={(e) => setHistoryFilter(e.target.value)}
+                            className="h-9 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 focus:border-blue-600 focus:outline-none"
+                          >
+                            <option value="all">All Events ({dentalHistory.length})</option>
+                            <option value="Treatment Completed">Treatments Done</option>
+                            <option value="Edit Chart">Chart Changes</option>
+                            <option value="Tooth Condition">Tooth Conditions</option>
+                            <option value="Medical History">Medical Updates</option>
+                          </select>
+
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            onClick={() => loadDentalHistory(pat.id)}
+                            disabled={loadingDentalHistory}
+                            className="!h-9 !min-h-0 !px-3 !py-1.5 !text-xs"
+                          >
+                            ↻ Refresh
+                          </Button>
+                        </div>
+                      </div>
+
+                      {loadingDentalHistory ? (
+                        <p className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-8 text-center text-xs font-medium text-slate-500">
+                          Loading dental &amp; treatment history...
+                        </p>
+                      ) : (() => {
+                        const visibleHistory =
+                          historyFilter === 'all'
+                            ? dentalHistory
+                            : dentalHistory.filter((item) => item.category === historyFilter);
+
+                        if (visibleHistory.length === 0) {
+                          return (
+                            <EmptyState
+                              title="No dental or treatment history yet"
+                              description="Chart edits, completed treatments, and medical history updates for this patient will automatically appear here."
+                            />
+                          );
+                        }
+
+                        const badgeStyles = {
+                          'Treatment Completed': 'border-emerald-200 bg-emerald-50 text-emerald-700',
+                          'Edit Chart': 'border-blue-200 bg-blue-50 text-blue-700',
+                          'Tooth Condition': 'border-violet-200 bg-violet-50 text-violet-700',
+                          'Medical History': 'border-amber-200 bg-amber-50 text-amber-800',
+                        };
+
+                        return (
+                          <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white">
+                            <div className="hidden grid-cols-[1.1fr_1.1fr_2.6fr_1.2fr] items-center gap-4 border-b border-slate-100 bg-slate-50/60 px-5 py-2.5 text-[11px] font-bold uppercase tracking-wider text-slate-400 md:grid">
+                              <span>Date &amp; Time</span>
+                              <span>Event Type</span>
+                              <span>Details</span>
+                              <span className="text-right">Recorded By</span>
+                            </div>
+
+                            <div className="divide-y divide-slate-100">
+                              {visibleHistory.map((item) => (
+                                <div
+                                  key={`${item.category}-${item.id}`}
+                                  className="flex flex-col gap-2 px-5 py-3.5 text-xs hover:bg-slate-50/60 md:grid md:grid-cols-[1.1fr_1.1fr_2.6fr_1.2fr] md:items-center md:gap-4"
+                                >
+                                  <div>
+                                    <span className="block font-bold text-slate-900">
+                                      {item.log_date}
+                                    </span>
+                                    <span className="block text-[11px] font-medium text-slate-500">
+                                      {item.log_time}
+                                    </span>
+                                  </div>
+
+                                  <div>
+                                    <span
+                                      className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-bold ${
+                                        badgeStyles[item.category] || 'border-slate-200 bg-slate-100 text-slate-700'
+                                      }`}
+                                    >
+                                      {item.category}
+                                    </span>
+                                  </div>
+
+                                  <div className="font-medium leading-relaxed text-slate-700">
+                                    {item.details}
+                                  </div>
+
+                                  <div className="md:text-right">
+                                    <span className="block font-bold text-slate-800">
+                                      {item.recorded_by}
+                                    </span>
+                                    <span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                                      {item.recorded_by_role}
+                                    </span>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </div>
                   </div>
                 )}
 

@@ -2991,6 +2991,75 @@ app.post('/api/staff/patients/:id/medical-history', auth, wrap(async (req, res) 
   res.status(201).json({ ok: true, medical_history: ins.rows[0] });
 }));
 
+// Patient-Scoped Dental & Treatment History Log (Activity Log style)
+app.get('/api/staff/patients/:id/dental-history', auth, wrap(async (req, res) => {
+  const targetId = String(req.params.id || '').trim();
+  if (!UUID_REGEX.test(targetId)) {
+    return res.status(400).json({ error: 'Invalid patient ID format' });
+  }
+  if (!(await ownsPatient(req, targetId))) {
+    return res.status(404).json({ error: 'Patient not found' });
+  }
+
+  const r = await pool.query(
+    `SELECT * FROM (
+       SELECT
+         al.id::text AS id,
+         al.action_type AS category,
+         al.description AS details,
+         COALESCE(u.first_name || ' ' || u.last_name, 'Clinic Staff') AS recorded_by,
+         COALESCE(u.role, 'Staff') AS recorded_by_role,
+         al.created_at,
+         to_char(al.created_at AT TIME ZONE 'Asia/Manila', 'Mon DD, YYYY') AS log_date,
+         to_char(al.created_at AT TIME ZONE 'Asia/Manila', 'HH12:MI AM') AS log_time
+       FROM activity_logs al
+       LEFT JOIN users u ON u.id = al.staff_id
+       WHERE al.patient_id = $1
+         AND al.action_type IN ('Edit Chart', 'Treatment Completed')
+
+       UNION ALL
+
+       SELECT
+         tr.id::text AS id,
+         'Tooth Condition' AS category,
+         'Tooth ' || tr.tooth_number || ': ' || tr.condition ||
+           CASE WHEN array_length(tr.surfaces, 1) > 0 THEN ' (' || array_to_string(tr.surfaces, ', ') || ')' ELSE '' END ||
+           CASE WHEN tr.notes IS NOT NULL AND TRIM(tr.notes) <> '' THEN ' — ' || tr.notes ELSE '' END AS details,
+         COALESCE(u.first_name || ' ' || u.last_name, 'Clinic Staff') AS recorded_by,
+         COALESCE(u.role, 'Staff') AS recorded_by_role,
+         tr.created_at,
+         to_char(tr.created_at AT TIME ZONE 'Asia/Manila', 'Mon DD, YYYY') AS log_date,
+         to_char(tr.created_at AT TIME ZONE 'Asia/Manila', 'HH12:MI AM') AS log_time
+       FROM tooth_records tr
+       LEFT JOIN users u ON u.id = tr.recorded_by
+       WHERE tr.patient_id = $1
+
+       UNION ALL
+
+       SELECT
+         mh.id::text AS id,
+         'Medical History' AS category,
+         'Updated medical history' ||
+           CASE WHEN mh.allergies IS NOT NULL AND TRIM(mh.allergies) <> '' THEN ' · Allergies: ' || mh.allergies ELSE '' END ||
+           CASE WHEN mh.medications IS NOT NULL AND TRIM(mh.medications) <> '' THEN ' · Meds: ' || mh.medications ELSE '' END ||
+           CASE WHEN mh.other_notes IS NOT NULL AND TRIM(mh.other_notes) <> '' THEN ' · Notes: ' || mh.other_notes ELSE '' END AS details,
+         COALESCE(u.first_name || ' ' || u.last_name, 'Patient (Self-Reported)') AS recorded_by,
+         COALESCE(u.role, 'Patient') AS recorded_by_role,
+         mh.recorded_at AS created_at,
+         to_char(mh.recorded_at AT TIME ZONE 'Asia/Manila', 'Mon DD, YYYY') AS log_date,
+         to_char(mh.recorded_at AT TIME ZONE 'Asia/Manila', 'HH12:MI AM') AS log_time
+       FROM medical_histories mh
+       LEFT JOIN users u ON u.id = mh.recorded_by
+       WHERE mh.patient_id = $1
+     ) combined
+     ORDER BY created_at DESC
+     LIMIT 100`,
+    [targetId]
+  );
+
+  res.json(r.rows);
+}));
+
 // ============================================================================
 // STAFF PORTAL: APPOINTMENT REQUEST CONFIRMATIONS & RESCHEDULING
 // ============================================================================
@@ -3776,11 +3845,21 @@ app.post(
     }
 
     let client;
+    let client;
     try {
       client = await pool.connect();
       await client.query('BEGIN');
 
+      let previousRows = [];
       if (req.body.sync_chart) {
+        const prevRes = await client.query(
+          `SELECT tooth_number, procedure_name, surface, status, price::float AS price
+           FROM patient_treatments
+           WHERE patient_id = $1 AND status IN ('Planned', 'Existing')`,
+          [patientId]
+        );
+        previousRows = prevRes.rows;
+
         await client.query(
           `DELETE FROM patient_treatments
            WHERE patient_id = $1 AND status IN ('Planned', 'Existing')`,
@@ -3809,16 +3888,39 @@ app.post(
       await client.query('COMMIT');
 
       if (req.body.sync_chart) {
+        const toKey = (row) =>
+          `${row.tooth_number}|${row.procedure_name}|${row.surface || 'Whole'}|${row.status}`;
+        const formatItem = (row) => {
+          const surf = row.surface && row.surface !== 'Whole' ? ` (${row.surface})` : '';
+          return `Tooth ${row.tooth_number} ${row.procedure_name}${surf} [${row.status}]`;
+        };
+
+        const prevMap = new Map(previousRows.map((r) => [toKey(r), r]));
+        const nextMap = new Map(savedRows.map((r) => [toKey(r), r]));
+
+        const added = savedRows.filter((r) => !prevMap.has(toKey(r))).map(formatItem);
+        const removed = previousRows.filter((r) => !nextMap.has(toKey(r))).map(formatItem);
+
+        const diffParts = [];
+        if (added.length > 0) diffParts.push(`Added: ${added.join(', ')}`);
+        if (removed.length > 0) diffParts.push(`Removed: ${removed.join(', ')}`);
+
         const patRes = await pool.query('SELECT first_name, middle_name, last_name FROM patients WHERE id = $1', [patientId]);
         const pat = patRes.rows[0] || {};
         const patFormatted = pat.last_name
           ? `${toTitleCase(pat.last_name)}, ${[toTitleCase(pat.first_name || ''), toTitleCase(pat.middle_name || '')].filter(Boolean).join(' ')}`
           : 'Patient';
+
+        const summaryDesc =
+          diffParts.length > 0
+            ? `Updated dental chart — ${diffParts.join(' | ')}`
+            : `Saved dental chart and treatment plan (${savedRows.length} items) for ${patFormatted}`;
+
         await logActivity(
           req.user.id,
           'Edit Chart',
           patientId,
-          `Saved dental chart and treatment plan (${savedRows.length} items) for ${patFormatted}`,
+          summaryDesc,
           patientId
         );
       }
@@ -3922,7 +4024,7 @@ app.put(
         req.user.id,
         'Treatment Completed',
         patientId,
-        `Marked ${current.procedure_name} on Tooth ${current.tooth_number} as Done.`,
+        `Completed ${current.procedure_name} on Tooth ${current.tooth_number}${surfSuffix} (₱${finalPrice.toFixed(2)}).`,
         patientId
       );
 
